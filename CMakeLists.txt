@@ -9,4 +9,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
 
 add_executable(wpman WIN32
   main.cpp
+
+  src/logs.cpp
 )
+
+target_include_directories(wpman PRIVATE include)

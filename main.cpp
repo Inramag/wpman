@@ -1,11 +1,6 @@
-#include <handleapi.h>
-#include <stdexcept>
-#include <windef.h>
 #include <windows.h>
-#include <winuser.h>
-#include <winerror.h>
-#include <winscard.h>
-#include <shellapi.h>
+
+#include <logs.hpp>
 
 constexpr UINT ID_EXIT = 1;
 
@@ -37,8 +32,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 }
 
 int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE _, LPSTR lpCmdLine, int nCmdShow) {
+  wchar_t exe[PATH_MAX];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+
+  logs::init(exe);
+
   HANDLE mutex = CreateMutexW(nullptr, true, L"wpmain-single");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    logs::error("wpman is  already open.");
     CloseHandle(mutex);
     return 0;
   }
@@ -48,13 +49,13 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE _, LPSTR lpCmdLine, int nCmdSh
   wc.hInstance = hinstance;
   wc.lpszClassName = L"wpman-class";
 
-  if (!RegisterClassW(&wc)) throw std::runtime_error("Failed to register window class.");
+  if (!RegisterClassW(&wc)) logs::error("failed to register window class.");
 
   hwnd = CreateWindowExW(
     0, L"wpman-class", nullptr, 0, 0, 0, 0, 0,
     HWND_MESSAGE, nullptr, hinstance, nullptr); 
 
-  if (!hwnd) throw std::runtime_error("Failed to create window.");
+  if (!hwnd) logs::error("failed to create window.");
 
   menu = CreatePopupMenu();
 
