@@ -7,6 +7,6 @@ set(CMAKE_CXX_STANDART_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
 
-add_executable(wpman
+add_executable(wpman WIN32
   main.cpp
 )
