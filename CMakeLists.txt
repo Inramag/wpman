@@ -13,4 +13,8 @@ add_executable(wpman WIN32
   src/logs.cpp
 )
 
+add_subdirectory(cfg)
+
+target_link_libraries(wpman PRIVATE cfg)
+
 target_include_directories(wpman PRIVATE include)
