@@ -1,9 +1,10 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 namespace logs {
-  void init(const wchar_t* path);
+  void set_dir(const std::filesystem::path& path);
 
   void log(std::string msg);
   void warning(std::string msg);

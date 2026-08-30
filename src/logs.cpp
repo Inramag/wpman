@@ -22,10 +22,8 @@ static void print(std::string msg) {
   lfile.flush();
 }
 
-void logs::init(const wchar_t* path) {
-  std::filesystem::path logs(path);
-
-  logs = logs.parent_path() / "logs";
+void logs::set_dir(const std::filesystem::path& path) {
+  std::filesystem::path logs(path / "logs");
   
   std::filesystem::create_directory(logs);
 

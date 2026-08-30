@@ -1,13 +1,25 @@
-#include <filesystem>
+#include <algorithm>
+#include <processthreadsapi.h>
+#include <synchapi.h>
 #include <windows.h>
+#include <filesystem>
 
 #include <logs.hpp>
 #include <cfg.hpp>
+#include <winscard.h>
+
 
 constexpr UINT ID_EXIT = 1;
 
+
 HWND hwnd;
 HMENU menu;
+
+// program directory / mpv.exe path / wallpapers dir
+std::filesystem::path pdir, mpv, wd;
+std::vector<std::string> wallpapers;
+int id = -1, curr = 0;
+
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
   switch (msg) {
@@ -66,44 +78,23 @@ std::string executable(std::string command) {
     output.append(buffer, rbytes);
 
   CloseHandle(rp);
-
   CloseHandle(pi.hThread);
-
   WaitForSingleObject(pi.hProcess, INFINITE);
-  
   CloseHandle(pi.hProcess);
 
   return output;
 }
 
-std::filesystem::path mpv, wallpaperdir;
-int imgduration = -1;
+void loadcfg() {
+  auto cf = pdir / ".cfg";
 
-int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE _, LPSTR lpCmdLine, int nCmdShow) {
-  cfg::set_error_output([](const std::vector<cfg::Error>& errors) { for (const auto& err : errors) logs::error("[cfg] line " + std::to_string(err.line) + ": " + err.message); });
-  
-  wchar_t epath[PATH_MAX];
-  GetModuleFileNameW(nullptr, epath, MAX_PATH);
-
-  std::filesystem::path dir(epath);
-  dir = dir.parent_path();
-
-  logs::init(epath);
-
-  HANDLE mutex = CreateMutexW(nullptr, true, L"wpmain-single");
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    logs::error("wpman is already open.");
-    CloseHandle(mutex);
-    return 0;
-  }
-
-  std::filesystem::path cfgpath = dir / ".cfg";
-  if (std::filesystem::exists(cfgpath) && std::filesystem::is_regular_file(cfgpath)) {
-    auto params = cfg::load(cfgpath.string(), {"mpv"}, {"wd", {"id", cfg::ValueType::UInt}});
+  if (std::filesystem::exists(cf) && std::filesystem::is_regular_file(cf)) {
+    auto params = cfg::load(cf.string(), {"mpv"}, {"wd", {"id", cfg::ValueType::UInt}});
 
     mpv = params["mpv"];
-    if (params.find("wd")  != params.end()) wallpaperdir = params["wd"];
-    if (params.find("id") != params.end()) imgduration  = std::stoi(params["id"]);
+    if (params.find("wd") != params.end()) wd = params["wd"];
+    if (params.find("id") != params.end()) id = std::stoi(params["id"]);
+    else if (id == -1) id = 30;
   } else logs::log(".cfg isn't exists.");
 
   if (mpv == "" || (!std::filesystem::exists(mpv) || !std::filesystem::is_regular_file(mpv))) {
@@ -137,6 +128,101 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE _, LPSTR lpCmdLine, int nCmdSh
     logs::error("'" + mpv.string() + "' isn't mpv.");
     exit(0);
   }
+}
+
+void getwallpapers() {
+  if (std::filesystem::exists(wd) && std::filesystem::is_directory(wd)) {
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    
+    if (!CreateProcessA(nullptr, (mpv.string() + " --no-config --vo=null --ao=null --idle=yes --input-ipc-server=\\\\.\\pipe\\wpman-test").data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+      logs::error("failed to start test mpv.");
+      return;
+    }
+    
+    while (!WaitNamedPipe(R"(\\.\pipe\wpman-test)", 500));
+    HANDLE pipe = CreateFileW(LR"(\\.\pipe\wpman-test)", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+
+    
+    for (const auto& w : std::filesystem::directory_iterator(wd)) {
+      if (std::filesystem::is_regular_file(w)) {
+        logs::log("checking wallpapers in: " + wd.string());
+
+        std::string path = w.path().string();
+        std::replace(path.begin(), path.end(), '\\', '/');
+        
+        
+        std::string command = R"({"command":["loadfile",")" + path + R"(","replace"],"request_id":1})" "\n";
+
+        DWORD writen;
+        WriteFile(pipe, command.data(), command.length(), &writen, nullptr);
+
+        std::string response;
+        char buffer[4096];
+        DWORD bytes;
+
+        while (ReadFile(pipe, buffer, sizeof(buffer) - 1, &bytes, nullptr) && bytes > 0) {
+          response.append(buffer, bytes);
+
+          auto pos = response.find('\n');
+          if (pos != std::string::npos) {
+            response.resize(pos);
+            break;
+          }
+        }
+
+        std::string name = w.path().filename().string();
+        
+        if (response.find("\"error\":\"success\"") != std::string::npos) {
+          logs::log("valid wallpaper: " + name);
+          wallpapers.push_back(name);
+        } else {
+          logs::warning("invalid wallpaper: " + name);
+          logs::error("mpv response: " + response);
+        }
+      }
+    }
+
+    CloseHandle(pipe);
+
+    TerminateProcess(pi.hProcess, 0);
+
+    logs::log("waiting for test mpv to exit.");
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+
+    logs::log("test mpv exited.");
+    
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  } else wallpapers.clear();
+
+  logs::log("found " + std::to_string(wallpapers.size()) + " valid wallpapers.");
+}
+
+int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE _, LPSTR lpCmdLine, int nCmdShow) {
+  cfg::set_error_output([](const std::vector<cfg::Error>& errors) { for (const auto& err : errors) logs::error("[cfg] line " + std::to_string(err.line) + ": " + err.message); });
+
+  {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    pdir = std::filesystem::path {path}.parent_path();
+    wd = pdir / "wallpapers";
+  }
+
+  logs::set_dir(pdir);
+
+  logs::log("wallpapers dir: " + wd.string());
+  HANDLE mutex = CreateMutexW(nullptr, true, L"wpmain-single");
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    logs::error("wpman is already open.");
+    CloseHandle(mutex);
+    return 0;
+  }
+
+  loadcfg();
+  getwallpapers();
 
   WNDCLASSW wc {};
   wc.lpfnWndProc = WndProc;
